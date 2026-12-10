@@ -1,5 +1,7 @@
 # Nivara Barber Shop System — MVP (HTML + CSS + JS + Firebase)
 
+**Demo en vivo:** https://nivara-barberia.vercel.app (Panel Dueño Demo: https://nivara-barberia.vercel.app/dashboard.html?demo=1)
+
 Sistema web completo para barberías: landing pública con catálogo y reseñas en vivo, reserva de citas para clientes, portal con calificación de cortes y panel administrativo con roles para Dueño y Barberos.
 
 ## Modo Demo (sin configurar Firebase)
