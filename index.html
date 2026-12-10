@@ -10,9 +10,9 @@
   :root { --landing-negocio: "Nivara Barber Shop"; }
 
   .lp-header{
-    position:sticky; top:0; z-index:10;
+    position:sticky; top:0; z-index:20;
     display:flex; justify-content:space-between; align-items:center;
-    padding:16px 6vw; background:rgba(28,26,23,0.92); backdrop-filter:blur(6px);
+    padding:16px 6vw; background:rgba(28,26,23,0.97); backdrop-filter:blur(8px);
   }
   .lp-header .brand__mark{color:var(--paper); font-size:20px;}
   .lp-header nav a{color:var(--paper); opacity:.7; font-size:13px; margin-left:22px; text-decoration:none;}
@@ -65,6 +65,18 @@
 <body>
 
 <div class="pole-stripe"></div>
+
+<div class="demo-banner">
+  <div>
+    <span class="demo-banner__tag">Demo Interactiva</span>
+    <span>Explora la experiencia completa de cliente y dueño sin registrarte.</span>
+  </div>
+  <div class="demo-banner__links">
+    <a href="reservar.html?demo=1">Agendar cita (Demo)</a>
+    <a href="portal-cliente.html?demo=1">Portal cliente (Demo)</a>
+    <a href="dashboard.html?demo=1">Panel Dueño (Demo)</a>
+  </div>
+</div>
 
 <header class="lp-header">
   <div class="brand"><span class="brand__mark">Nivara</span></div>

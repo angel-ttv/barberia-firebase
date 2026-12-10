@@ -1,10 +1,12 @@
 import { auth, db } from "./firebase-config.js";
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-auth.js";
 import {
-  collection, addDoc, onSnapshot, query, where, doc, getDoc, serverTimestamp,
+  collection, addDoc, onSnapshot, query, where, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-firestore.js";
+import { isDemoMode, loadDemoData, saveDemoData, nextDemoId } from "./demo-store.js";
 
 const $ = (id) => document.getElementById(id);
+const demoMode = isDemoMode();
 
 function toast(msg, isError = false) {
   const t = $("toast");
@@ -15,38 +17,60 @@ function toast(msg, isError = false) {
 }
 
 let citas = [];
-let resenas = [];      // reseñas ya dejadas por este cliente
+let resenas = [];
 let barberos = {};
 let servicios = {};
 
-onAuthStateChanged(auth, (user) => {
-  if (!user) { window.location.href = "cliente-login.html?next=portal-cliente.html"; return; }
-
-  onSnapshot(collection(db, "barberos"), (snap) => {
-    barberos = Object.fromEntries(snap.docs.map(d => [d.id, d.data()]));
-    render();
-  });
-  onSnapshot(collection(db, "servicios"), (snap) => {
-    servicios = Object.fromEntries(snap.docs.map(d => [d.id, d.data()]));
-    render();
+if (demoMode) {
+  document.querySelectorAll('a[href="reservar.html"]').forEach(a => a.setAttribute("href", "reservar.html?demo=1"));
+  $("logoutLink").textContent = "Volver al sitio";
+  $("logoutLink").setAttribute("href", "index.html?demo=1");
+  $("logoutLink").addEventListener("click", (e) => {
+    e.preventDefault();
+    window.location.href = "index.html?demo=1";
   });
 
-  onSnapshot(query(collection(db, "citas"), where("clienteUid", "==", user.uid)), (snap) => {
-    citas = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+  const syncFromDemo = () => {
+    const data = loadDemoData();
+    barberos = Object.fromEntries(data.barberos.map(b => [b.id, b]));
+    servicios = Object.fromEntries(data.servicios.map(s => [s.id, s]));
+    citas = data.citas
+      .filter(c => c.clienteUid === "demo-cliente")
       .sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
+    resenas = data.resenas.filter(r => r.clienteUid === "demo-cliente");
     render();
+  };
+  syncFromDemo();
+} else {
+  onAuthStateChanged(auth, (user) => {
+    if (!user) { window.location.href = "cliente-login.html?next=portal-cliente.html"; return; }
+
+    onSnapshot(collection(db, "barberos"), (snap) => {
+      barberos = Object.fromEntries(snap.docs.map(d => [d.id, d.data()]));
+      render();
+    });
+    onSnapshot(collection(db, "servicios"), (snap) => {
+      servicios = Object.fromEntries(snap.docs.map(d => [d.id, d.data()]));
+      render();
+    });
+
+    onSnapshot(query(collection(db, "citas"), where("clienteUid", "==", user.uid)), (snap) => {
+      citas = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
+      render();
+    });
+
+    onSnapshot(query(collection(db, "resenas"), where("clienteUid", "==", user.uid)), (snap) => {
+      resenas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      render();
+    });
   });
 
-  onSnapshot(query(collection(db, "resenas"), where("clienteUid", "==", user.uid)), (snap) => {
-    resenas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    render();
+  $("logoutLink").addEventListener("click", (e) => {
+    e.preventDefault();
+    signOut(auth).then(() => window.location.href = "cliente-login.html");
   });
-});
-
-$("logoutLink").addEventListener("click", (e) => {
-  e.preventDefault();
-  signOut(auth).then(() => window.location.href = "cliente-login.html");
-});
+}
 
 function resenaDe(citaId) { return resenas.find(r => r.citaId === citaId); }
 
@@ -88,13 +112,33 @@ function render() {
         if (!seleccion) { toast("Elige una calificación de 1 a 5 estrellas.", true); return; }
         btn.disabled = true; btn.textContent = "Enviando...";
         try {
+          const comentario = card.querySelector("textarea").value.trim();
+          if (demoMode) {
+            const data = loadDemoData();
+            const nueva = {
+              id: nextDemoId("r"),
+              citaId: c.id,
+              barberoId: c.barberoId,
+              clienteUid: "demo-cliente",
+              clienteNombre: c.clienteNombre || "Carlos Mendoza",
+              calificacion: seleccion,
+              comentario,
+              fecha: new Date().toISOString().slice(0, 10),
+            };
+            data.resenas.push(nueva);
+            saveDemoData(data);
+            resenas.push(nueva);
+            render();
+            toast("¡Gracias por tu reseña!");
+            return;
+          }
           await addDoc(collection(db, "resenas"), {
             citaId: c.id,
             barberoId: c.barberoId,
             clienteUid: auth.currentUser.uid,
             clienteNombre: c.clienteNombre || "Cliente",
             calificacion: seleccion,
-            comentario: card.querySelector("textarea").value.trim(),
+            comentario,
             fecha: new Date().toISOString().slice(0, 10),
             creadaEn: serverTimestamp(),
           });

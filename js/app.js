@@ -4,47 +4,120 @@ import {
   collection, addDoc, updateDoc, deleteDoc, doc, getDoc, setDoc,
   onSnapshot, query, orderBy, where, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-firestore.js";
+import { isDemoMode, loadDemoData, saveDemoData, resetDemoData, nextDemoId } from "./demo-store.js";
+
+const demoMode = isDemoMode();
 
 // ═══════════════════════════════════════════════════════════
-// SESIÓN + ROL
+// ESTADO + SESIÓN + ROL
 // ═══════════════════════════════════════════════════════════
 let currentUser = null;   // { uid, email, rol, barberoId, nombre }
 let unsubCitas = null, unsubPagos = null, unsubUsuarios = null, unsubPortafolio = null;
 
-onAuthStateChanged(auth, async (user) => {
-  if (!user) { window.location.href = "personal.html"; return; }
+let barberos = [];
+let servicios = [];
+let citas = [];
+let pagos = [];
+let usuarios = [];
+let fotos = [];
+let resenas = [];
 
-  const refUsuario = doc(db, "usuarios", user.uid);
-  const snap = await getDoc(refUsuario);
+const $ = (id) => document.getElementById(id);
+const money = (n) => `$${Number(n || 0).toLocaleString("es-MX", { minimumFractionDigits: 0 })}`;
+const hoyISO = () => new Date().toISOString().slice(0, 10);
 
-  if (!snap.exists()) {
-    // Bootstrap: la primera persona que entra con una cuenta nueva
-    // queda como Dueño automáticamente (ver reglas de Firestore).
-    await setDoc(refUsuario, {
-      rol: "dueño",
-      nombre: user.email,
-      creadoEn: serverTimestamp(),
-    });
-  }
-
-  onSnapshot(refUsuario, (docSnap) => {
-    const data = docSnap.data() || {};
-    currentUser = {
-      uid: user.uid,
-      email: user.email,
-      rol: data.rol || "dueño",
-      barberoId: data.barberoId || null,
-      nombre: data.nombre || user.email,
-    };
-    aplicarRolEnUI();
-    iniciarListenersDeDatos();
-  });
-});
-
-document.getElementById("logoutBtn").addEventListener("click", () => signOut(auth));
+function toast(msg, isError = false) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.toggle("error", isError);
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 2600);
+}
 
 function esDueño() { return currentUser?.rol === "dueño"; }
 function esBarbero() { return currentUser?.rol === "barbero"; }
+
+function nombreBarbero(id) { return barberos.find(b => b.id === id)?.nombre || "—"; }
+function nombreServicio(id) { return servicios.find(s => s.id === id)?.nombre || "—"; }
+
+function calificacionBarbero(id) {
+  const propias = resenas.filter(r => r.barberoId === id);
+  if (!propias.length) return null;
+  const avg = propias.reduce((s, r) => s + Number(r.calificacion || 0), 0) / propias.length;
+  return { avg, total: propias.length };
+}
+
+function renderTodo() {
+  renderBarberos();
+  renderServicios();
+  renderCitas();
+  renderCobros();
+  renderPortafolio();
+  if (esDueño()) renderUsuarios();
+}
+
+function syncDemoState() {
+  const data = loadDemoData();
+  barberos = data.barberos || [];
+  servicios = data.servicios || [];
+  resenas = data.resenas || [];
+  usuarios = data.usuarios || [];
+  fotos = data.portafolio || [];
+
+  const allCitas = [...(data.citas || [])].sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
+  const allPagos = [...(data.pagos || [])].sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
+  citas = esDueño() ? allCitas : allCitas.filter(c => c.barberoId === currentUser.barberoId);
+  pagos = esDueño() ? allPagos : allPagos.filter(p => p.barberoId === currentUser.barberoId);
+  if (!esDueño()) fotos = fotos.filter(f => f.barberoId === currentUser.barberoId);
+
+  renderTodo();
+}
+
+function montarBannerDemo() {
+  const main = document.querySelector(".main");
+  if (!main || $("demoTopBar")) return;
+  const bar = document.createElement("div");
+  bar.id = "demoTopBar";
+  bar.className = "demo-banner";
+  bar.style.borderRadius = "8px";
+  bar.style.marginBottom = "18px";
+  bar.innerHTML = `
+    <div>
+      <span class="demo-banner__tag">Modo Demo</span>
+      <span>Los cambios se guardan solo en tu navegador.</span>
+    </div>
+    <div class="demo-banner__links">
+      <button type="button" id="btnToggleRolDemo">Cambiar a vista Barbero</button>
+      <button type="button" id="btnResetDemo">Reiniciar datos</button>
+      <a href="index.html?demo=1">Ver sitio público</a>
+    </div>`;
+  main.prepend(bar);
+
+  $("btnToggleRolDemo").addEventListener("click", () => {
+    if (esDueño()) {
+      const primero = barberos[0];
+      currentUser = {
+        uid: "demo-barbero",
+        email: "mateo@barberia.mx",
+        rol: "barbero",
+        barberoId: primero?.id || "b1",
+        nombre: primero?.nombre || "Mateo Morales",
+      };
+      $("btnToggleRolDemo").textContent = "Volver a vista Dueño";
+    } else {
+      currentUser = { uid: "demo-owner", email: "dueno@barberia.mx", rol: "dueño", barberoId: null, nombre: "Dueño Demo" };
+      $("btnToggleRolDemo").textContent = "Cambiar a vista Barbero";
+    }
+    aplicarRolEnUI();
+    syncDemoState();
+  });
+
+  $("btnResetDemo").addEventListener("click", () => {
+    resetDemoData();
+    syncDemoState();
+    toast("Datos de demo reiniciados");
+  });
+}
 
 function aplicarRolEnUI() {
   $("userChip").textContent = `${currentUser.nombre} · ${currentUser.rol}`;
@@ -60,43 +133,10 @@ function aplicarRolEnUI() {
     ? "Fotos de cortes y diseños de todo el equipo."
     : "Sube fotos de tus cortes y diseños para mostrarlas en tu perfil.";
 
-  // Si un barbero cae en una vista que no le corresponde, lo regresamos a Agenda
   const tabActivo = document.querySelector(".tab.active");
   if (esBarbero() && tabActivo && tabsSoloDueño.includes(tabActivo.dataset.tab)) {
     document.querySelector('.tab[data-tab="agenda"]').click();
   }
-}
-
-// ── Estado local (se llena con los listeners en tiempo real) ──
-let barberos = [];
-let servicios = [];
-let citas = [];
-let pagos = [];
-let usuarios = [];
-let fotos = [];
-let resenas = [];
-
-// ── Utilidades ──
-const $ = (id) => document.getElementById(id);
-const money = (n) => `$${Number(n || 0).toLocaleString("es-MX", { minimumFractionDigits: 0 })}`;
-const hoyISO = () => new Date().toISOString().slice(0, 10);
-
-function toast(msg, isError = false) {
-  const t = $("toast");
-  t.textContent = msg;
-  t.classList.toggle("error", isError);
-  t.classList.add("show");
-  setTimeout(() => t.classList.remove("show"), 2600);
-}
-
-function nombreBarbero(id) { return barberos.find(b => b.id === id)?.nombre || "—"; }
-function nombreServicio(id) { return servicios.find(s => s.id === id)?.nombre || "—"; }
-
-function calificacionBarbero(id) {
-  const propias = resenas.filter(r => r.barberoId === id);
-  if (!propias.length) return null;
-  const avg = propias.reduce((s, r) => s + Number(r.calificacion || 0), 0) / propias.length;
-  return { avg, total: propias.length };
 }
 
 // ── Navegación por pestañas ──
@@ -110,32 +150,73 @@ document.querySelectorAll(".tab").forEach(tab => {
 });
 
 // ═══════════════════════════════════════════════════════════
-// LISTENERS: catálogos compartidos (barberos y servicios son
-// visibles para todos los roles con sesión iniciada)
+// INICIO DE MODO DEMO O FIREBASE
 // ═══════════════════════════════════════════════════════════
-onSnapshot(query(collection(db, "barberos"), orderBy("nombre")), (snap) => {
-  barberos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  renderBarberos();
-  renderCitas();
-  renderCobros();
-});
+if (demoMode) {
+  currentUser = {
+    uid: "demo-owner",
+    email: "dueno@barberia.mx",
+    rol: "dueño",
+    barberoId: null,
+    nombre: "Dueño Demo",
+  };
+  $("logoutBtn").textContent = "Salir de Demo";
+  $("logoutBtn").addEventListener("click", () => {
+    window.location.href = "index.html?demo=1";
+  });
+  montarBannerDemo();
+  aplicarRolEnUI();
+  syncDemoState();
+} else {
+  onAuthStateChanged(auth, async (user) => {
+    if (!user) { window.location.href = "personal.html"; return; }
 
-onSnapshot(query(collection(db, "servicios"), orderBy("nombre")), (snap) => {
-  servicios = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  renderServicios();
-  renderCitas();
-});
+    const refUsuario = doc(db, "usuarios", user.uid);
+    const snap = await getDoc(refUsuario);
 
-onSnapshot(collection(db, "resenas"), (snap) => {
-  resenas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  renderBarberos();
-});
+    if (!snap.exists()) {
+      await setDoc(refUsuario, {
+        rol: "dueño",
+        nombre: user.email,
+        creadoEn: serverTimestamp(),
+      });
+    }
 
-// ═══════════════════════════════════════════════════════════
-// LISTENERS: citas y pagos — dependen del rol
-//   Dueño   → ve todo
-//   Barbero → solo lo suyo (filtrado por barberoId)
-// ═══════════════════════════════════════════════════════════
+    onSnapshot(refUsuario, (docSnap) => {
+      const data = docSnap.data() || {};
+      currentUser = {
+        uid: user.uid,
+        email: user.email,
+        rol: data.rol || "dueño",
+        barberoId: data.barberoId || null,
+        nombre: data.nombre || user.email,
+      };
+      aplicarRolEnUI();
+      iniciarListenersDeDatos();
+    });
+  });
+
+  $("logoutBtn").addEventListener("click", () => signOut(auth));
+
+  onSnapshot(query(collection(db, "barberos"), orderBy("nombre")), (snap) => {
+    barberos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderBarberos();
+    renderCitas();
+    renderCobros();
+  });
+
+  onSnapshot(query(collection(db, "servicios"), orderBy("nombre")), (snap) => {
+    servicios = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderServicios();
+    renderCitas();
+  });
+
+  onSnapshot(collection(db, "resenas"), (snap) => {
+    resenas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderBarberos();
+  });
+}
+
 function iniciarListenersDeDatos() {
   if (unsubCitas) unsubCitas();
   if (unsubPagos) unsubPagos();
@@ -179,13 +260,49 @@ function iniciarListenersDeDatos() {
 }
 
 // ═══════════════════════════════════════════════════════════
+// CAPA DE PERSISTENCIA UNIFICADA (Demo o Firestore)
+// ═══════════════════════════════════════════════════════════
+async function guardarRegistro(coleccion, idExistente, data) {
+  if (demoMode) {
+    const store = loadDemoData();
+    store[coleccion] = store[coleccion] || [];
+    if (idExistente) {
+      store[coleccion] = store[coleccion].map(item => item.id === idExistente ? { ...item, ...data } : item);
+    } else {
+      store[coleccion].unshift({ id: nextDemoId(coleccion[0]), ...data });
+    }
+    saveDemoData(store);
+    syncDemoState();
+    return;
+  }
+  if (idExistente) {
+    await updateDoc(doc(db, coleccion, idExistente), data);
+  } else {
+    await addDoc(collection(db, coleccion), { ...data, creadoEn: serverTimestamp() });
+  }
+}
+
+async function guardarUsuario(uid, data) {
+  if (demoMode) {
+    const store = loadDemoData();
+    const idx = store.usuarios.findIndex(u => u.id === uid);
+    if (idx >= 0) store.usuarios[idx] = { ...store.usuarios[idx], ...data };
+    else store.usuarios.push({ id: uid, ...data });
+    saveDemoData(store);
+    syncDemoState();
+    return;
+  }
+  await setDoc(doc(db, "usuarios", uid), data, { merge: true });
+}
+
+// ═══════════════════════════════════════════════════════════
 // RENDER: AGENDA / CITAS
 // ═══════════════════════════════════════════════════════════
 function renderCitas() {
   const fechaFiltro = $("filtroFecha").value;
   const estadoFiltro = $("filtroEstado").value;
 
-  let lista = citas.filter(c =>
+  const lista = citas.filter(c =>
     (!fechaFiltro || c.fecha === fechaFiltro) &&
     (!estadoFiltro || c.estado === estadoFiltro)
   );
@@ -317,7 +434,7 @@ function renderCobros() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// RENDER: EQUIPO (solo Dueño) — vincula cuentas de Firebase Auth a roles
+// RENDER: EQUIPO (solo Dueño)
 // ═══════════════════════════════════════════════════════════
 function renderUsuarios() {
   const tbody = $("tablaUsuarios");
@@ -346,13 +463,13 @@ function renderUsuarios() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// PORTAFOLIO: subir, listar y borrar fotos (Firebase Storage)
+// PORTAFOLIO: subir, listar y borrar fotos
 // ═══════════════════════════════════════════════════════════
 function renderPortafolio() {
-  // Filtro por barbero (solo visible para Dueño)
   const selFiltro = $("filtroPortafolioBarbero");
-  if (esDueño() && selFiltro.options.length <= 1) {
-    selFiltro.innerHTML = `<option value="">Todos los barberos</option>${opcionesBarberos()}`;
+  if (esDueño()) {
+    const prev = selFiltro.value;
+    selFiltro.innerHTML = `<option value="">Todos los barberos</option>${opcionesBarberos(prev)}`;
   }
   const filtroId = esDueño() ? selFiltro.value : null;
   const lista = filtroId ? fotos.filter(f => f.barberoId === filtroId) : fotos;
@@ -374,21 +491,11 @@ function renderPortafolio() {
   });
 
   cont.querySelectorAll("[data-del]").forEach(btn => {
-    btn.addEventListener("click", async () => {
-      if (!confirm("¿Eliminar esta foto?")) return;
-      try {
-        await deleteDoc(doc(db, "portafolio", btn.dataset.del));
-        toast("Foto eliminada");
-      } catch (err) {
-        toast("No se pudo eliminar: " + err.message, true);
-      }
-    });
+    btn.addEventListener("click", () => confirmarBorrado("portafolio", btn.dataset.del, "Foto eliminada"));
   });
 }
 $("filtroPortafolioBarbero")?.addEventListener("change", renderPortafolio);
 
-// Comprime una imagen en el navegador y la devuelve como dataURL (base64),
-// para poder guardarla directo en Firestore sin necesitar Storage/Blaze.
 function comprimirImagen(archivo, maxAncho = 900, calidad = 0.72) {
   return new Promise((resolve, reject) => {
     const lector = new FileReader();
@@ -434,16 +541,14 @@ $("inputFoto").addEventListener("change", async (e) => {
     if (!archivo.type.startsWith("image/")) continue;
     try {
       const imagenBase64 = await comprimirImagen(archivo);
-      // Firestore limita cada documento a 1 MB; dejamos margen para el resto de campos.
       if (imagenBase64.length > 900 * 1024) {
         toast(`"${archivo.name}" quedó muy pesada incluso comprimida. Prueba con otra foto.`, true);
         continue;
       }
-      await addDoc(collection(db, "portafolio"), {
+      await guardarRegistro("portafolio", null, {
         barberoId,
         imagenBase64,
         subidoPorUid: currentUser.uid,
-        creadoEn: serverTimestamp(),
       });
       subidas++;
     } catch (err) {
@@ -460,6 +565,14 @@ $("inputFoto").addEventListener("change", async (e) => {
 async function confirmarBorrado(coleccion, id, mensajeOk) {
   if (!confirm("¿Eliminar este registro? Esta acción no se puede deshacer.")) return;
   try {
+    if (demoMode) {
+      const store = loadDemoData();
+      store[coleccion] = (store[coleccion] || []).filter(item => item.id !== id);
+      saveDemoData(store);
+      syncDemoState();
+      toast(mensajeOk);
+      return;
+    }
     await deleteDoc(doc(db, coleccion, id));
     toast(mensajeOk);
   } catch (err) {
@@ -516,13 +629,13 @@ function openCitaModal(existente) {
     return;
   }
   const c = existente || {};
-  const barberoFijo = esBarbero(); // un barbero solo agenda para sí mismo
+  const barberoFijo = esBarbero();
   abrirModal(existente ? "Editar cita" : "Nueva cita", `
     <div class="field"><label>Cliente</label><input id="f-cliente" value="${c.clienteNombre || ""}" placeholder="Nombre del cliente"></div>
     <div class="field"><label>Teléfono</label><input id="f-tel" value="${c.clienteTelefono || ""}" placeholder="Opcional"></div>
     <div class="grid-2">
       <div class="field"><label>Fecha</label><input type="date" id="f-fecha" value="${c.fecha || hoyISO()}"></div>
-      <div class="field"><label>Hora</label><input type="time" id="f-hora" value="${c.hora || ""}"></div>
+      <div class="field"><label>Hora</label><input type="time" id="f-hora" value="${c.hora || "12:00"}"></div>
     </div>
     <div class="field"><label>Barbero</label><select id="f-barbero" ${barberoFijo ? "disabled" : ""}>${opcionesBarberos(barberoFijo ? currentUser.barberoId : c.barberoId)}</select></div>
     <div class="field"><label>Servicio</label><select id="f-servicio">${opcionesServicios(c.servicioId)}</select></div>
@@ -543,13 +656,8 @@ function openCitaModal(existente) {
       estado: $("f-estado").value || "pendiente",
     };
     if (!data.clienteNombre || !data.fecha) throw new Error("Cliente y fecha son obligatorios.");
-    if (existente) {
-      await updateDoc(doc(db, "citas", existente.id), data);
-      toast("Cita actualizada");
-    } else {
-      await addDoc(collection(db, "citas"), { ...data, creadaEn: serverTimestamp() });
-      toast("Cita agendada");
-    }
+    await guardarRegistro("citas", existente?.id || null, data);
+    toast(existente ? "Cita actualizada" : "Cita agendada");
   });
 }
 $("btnNuevaCita").addEventListener("click", () => openCitaModal(null));
@@ -575,13 +683,8 @@ function openBarberoModal(existente) {
       activo: $("f-activo").value === "true",
     };
     if (!data.nombre) throw new Error("El nombre es obligatorio.");
-    if (existente) {
-      await updateDoc(doc(db, "barberos", existente.id), data);
-      toast("Barbero actualizado");
-    } else {
-      await addDoc(collection(db, "barberos"), { ...data, creadoEn: serverTimestamp() });
-      toast("Barbero agregado");
-    }
+    await guardarRegistro("barberos", existente?.id || null, data);
+    toast(existente ? "Barbero actualizado" : "Barbero agregado");
   });
 }
 $("btnNuevoBarbero").addEventListener("click", () => openBarberoModal(null));
@@ -609,13 +712,8 @@ function openServicioModal(existente) {
       activo: $("f-activo").value === "true",
     };
     if (!data.nombre) throw new Error("El nombre es obligatorio.");
-    if (existente) {
-      await updateDoc(doc(db, "servicios", existente.id), data);
-      toast("Servicio actualizado");
-    } else {
-      await addDoc(collection(db, "servicios"), { ...data, creadoEn: serverTimestamp() });
-      toast("Servicio agregado");
-    }
+    await guardarRegistro("servicios", existente?.id || null, data);
+    toast(existente ? "Servicio actualizado" : "Servicio agregado");
   });
 }
 $("btnNuevoServicio").addEventListener("click", () => openServicioModal(null));
@@ -647,13 +745,12 @@ function openCobroModal() {
     const barbero = barberos.find(b => b.id === barberoId);
     const comisionBarbero = Math.round(monto * ((barbero?.comision || 0) / 100));
 
-    await addDoc(collection(db, "pagos"), {
+    await guardarRegistro("pagos", null, {
       barberoId,
       monto,
       fecha: $("f-fecha").value || hoyISO(),
       metodo: $("f-metodo").value,
       comisionBarbero,
-      creadoEn: serverTimestamp(),
     });
     toast("Cobro registrado");
   });
@@ -691,11 +788,10 @@ function openUsuarioModal(existente) {
       rol,
       barberoId: rol === "barbero" ? $("f-barberoLigado").value : null,
     };
-    await setDoc(doc(db, "usuarios", uid), data, { merge: true });
+    await guardarUsuario(uid, data);
     toast(existente ? "Acceso actualizado" : "Usuario vinculado");
   });
 
-  // Mostrar/ocultar el selector de barbero según el rol elegido
   const selRol = $("f-rol");
   const wrap = $("wrapBarberoLigado");
   const sync = () => wrap.classList.toggle("hidden", selRol.value !== "barbero");
